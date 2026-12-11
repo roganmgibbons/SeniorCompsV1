@@ -1,0 +1,591 @@
+\documentclass[10pt,twocolumn]{article}
+
+% use the oxycomps style file
+\usepackage{oxycomps}
+
+% usage: \fixme[comments describing issue]{text to be fixed}
+\newcommand{\fixme}[2][]{#2}
+\renewcommand{\fixme}[2][]{\textcolor{red}{#2}}
+
+% read references.bib for the bibtex data
+\bibliography{references}
+
+% include metadata in the generated pdf file
+\pdfinfo{
+    /Title (Learning to Correct Estimation Error in Portfolio Optimization with Simulated Markets)
+    /Author (Rogan M. Gibbons)
+}
+
+% set the title and author information
+\title{Learning to Correct Estimation Error in Portfolio Optimization \\ with Simulated Markets}
+\author{Rogan M. Gibbons}
+\affiliation{Occidental College}
+\email{rgibbons@oxy.edu}
+
+\begin{document}
+
+\maketitle
+
+% =====================================================================
+\section{Introduction and Problem Context}
+
+Anyone who saves for retirement, manages an endowment, or runs a pension fund faces the same question: given a set of stocks, how much money should go into each one?
+In 1952, Harry Markowitz gave this question a mathematical answer \cite{Markowitz1952}.
+His mean-variance model treats a portfolio as a trade-off between expected return and risk, and produces the portfolio that best balances the two.
+The idea is the foundation of modern portfolio theory and is taught in every introductory finance course.
+
+The catch is that the formula needs two inputs that no one actually has: the true average return of every stock, and the true risk (volatilities and correlations) of every stock.
+In practice both must be estimated from past data, and past returns are extremely noisy.
+The formula treats these noisy estimates as if they were exact, so it places large bets on stocks that only \textit{looked} good by luck.
+The result is a famous paradox: the ``optimal'' portfolio often performs worse than simply splitting money evenly across all stocks \cite{DeMiguel2009}.
+This failure is known as \textit{estimation error}, and it is the problem this project studies.
+
+The project asks one question:
+\begin{quote}
+\textit{The Markowitz formula fails because its inputs are estimated from noisy data. Can a model trained on simulated markets, where the right answer is known, learn to correct for that?}
+\end{quote}
+
+The key difficulty is that on real markets there is no answer key.
+Nobody knows the true average return of Apple, so nobody knows the truly optimal portfolio, and a model cannot be trained toward (or graded against) a target that does not exist.
+This project gets around that by building artificial stock markets.
+In a simulated market I choose the true returns and risks myself, so the perfect portfolio is known exactly.
+From each market I simulate noisy price histories, summarize them the way an investor would, and train a neural network to map those noisy summaries to portfolio weights, grading every answer against the known perfect portfolio.
+The trained model is then tested on 25 real U.S. stocks from 2002 to 2026.
+
+This project sits at the intersection of machine learning, numerical linear algebra, statistics, and finance.
+It required building a market simulator, a feature pipeline, two generations of training code, a set of controlled experiments, and a real-data backtest, which together span the scope of an upper-level elective.
+The main findings are:
+\begin{enumerate}
+    \item Estimation error, not the formula, is the problem: with the formula unchanged, its loss falls from 182\% to 12\% per year as the amount of data grows, and errors in average returns cause about 14 times more damage than errors in risk.
+    \item In simulation, the final model gives up 2.96\% of risk-adjusted return per year, compared with 5.08\% for an even split and 41\% for the Markowitz formula, beating the even split in 92\% of 200,000 unseen histories.
+    \item On real stocks, the model avoids the formula's collapse but does not beat the even split; the difference in risk-adjusted performance is not statistically significant.
+\end{enumerate}
+
+% =====================================================================
+\section{Technical Background}
+
+This section introduces the finance and machine learning ideas needed for the rest of the paper.
+I assume familiarity with vectors, matrices, and basic probability, but not with finance or machine learning.
+
+\subsection{Portfolios, Returns, and Risk}
+
+A \textit{portfolio} over $N$ stocks is a vector of weights $w \in \mathbb{R}^N$ with $\sum_i w_i = 1$, where $w_i$ is the fraction of money placed in stock $i$.
+A negative weight is a \textit{short} position: a bet that a stock will fall.
+A portfolio that only buys stocks (all $w_i \ge 0$) is called \textit{long-only}.
+The \textit{return} of a stock over a month is its percentage change in value.
+
+Each stock $i$ has an \textit{expected return} $\mu_i$ (its true average monthly return) and a \textit{volatility} $\sigma_i$ (the standard deviation of its monthly returns, a measure of risk).
+Stocks also move together: the \textit{covariance matrix} $\Sigma \in \mathbb{R}^{N \times N}$ holds the variance of each stock on its diagonal and the covariance of each pair off the diagonal.
+The \textit{correlation} between two stocks is their covariance divided by the product of their volatilities, a number between $-1$ and $1$.
+For a portfolio $w$, the expected return is $w^\top \mu$ and the variance is $w^\top \Sigma w$.
+
+\subsection{The Markowitz Formula}
+
+Markowitz's model chooses $w$ to maximize expected return minus a penalty for risk \cite{Markowitz1952}:
+\begin{equation}
+\label{eq:ce}
+\mathrm{CE}(w) = w^\top \mu - \frac{\gamma}{2} w^\top \Sigma w ,
+\end{equation}
+subject to $\sum_i w_i = 1$.
+The constant $\gamma$ is the investor's \textit{risk aversion}; I use $\gamma = 3$ throughout.
+The quantity $\mathrm{CE}(w)$ is called the \textit{certainty equivalent}: the guaranteed return the investor would consider equally good as the risky portfolio.
+This objective is important for interpreting the results: Markowitz does \textit{not} maximize return; it maximizes return after paying for risk.
+Setting the gradient of the Lagrangian to zero gives a closed-form solution,
+\begin{equation}
+\label{eq:markowitz}
+w = \frac{1}{\gamma} \Sigma^{-1} (\mu - \lambda \mathbf{1}),
+\end{equation}
+where $\lambda$ is chosen so the weights sum to one.
+Computing $w$ requires inverting the covariance matrix, a non-linear operation that becomes unstable when $\Sigma$ is estimated from a small sample.
+
+\subsection{Estimation Error}
+
+In practice, $\mu$ and $\Sigma$ are replaced by estimates from a history of $T$ monthly returns: the sample mean $\hat\mu$ and the sample covariance $\hat\Sigma$.
+Plugging these into Equation~\ref{eq:markowitz} gives what I call the \textit{Markowitz formula} throughout this paper.
+The sample mean is especially unreliable.
+Its standard error shrinks only as $\sigma/\sqrt{T}$, so even 25 years of data leaves a typical stock's estimated annual average return uncertain by several percentage points, which is about as large as the differences between stocks that the formula is trying to exploit \cite{Merton1980}.
+Because the formula multiplies these errors by $\Sigma^{-1}$, it amplifies them into extreme long and short positions.
+
+\subsection{Benchmarks}
+
+The \textit{even split} (also called $1/N$) puts $1/N$ of the money in every stock and uses no data at all.
+It cannot suffer from estimation error, which is why it is a famously hard benchmark to beat \cite{DeMiguel2009}.
+\textit{Ledoit-Wolf shrinkage} \cite{LedoitWolf2004} is the standard statistical fix for a noisy covariance matrix: it pulls $\hat\Sigma$ toward a simpler, more stable target.
+\textit{Minimum-variance} portfolios ignore $\hat\mu$ entirely and choose the lowest-risk weights, which avoids the noisiest input.
+
+\subsection{Factor Models}
+
+Stocks tend to rise and fall with the overall market.
+A \textit{one-factor model} \cite{Sharpe1964} writes each stock's return as its exposure to the market ($\beta_i$, called \textit{beta}) times the market's return, plus noise specific to that stock.
+Each stock may also have an \textit{alpha} $\alpha_i$: an extra return not explained by the market.
+Alpha is exactly the hard-to-estimate part of $\mu$; I describe it as a ``hidden bonus.''
+
+\subsection{Neural Networks}
+
+A \textit{multi-layer perceptron} (MLP) is a function built from layers.
+Each layer multiplies its input vector by a learned weight matrix, adds a learned bias vector, and applies a simple non-linear function; I use the rectified linear unit, $\mathrm{ReLU}(x) = \max(0, x)$.
+Stacking layers lets the network represent complicated non-linear functions, such as the matrix inversion inside Equation~\ref{eq:markowitz}, which a linear model cannot.
+
+\textit{Training} adjusts the network's parameters to make a \textit{loss function} small on a set of \textit{training examples}, each an input paired with its correct output.
+The parameters are updated by gradient descent: compute how the loss changes with each parameter (by backpropagation), and take a small step downhill.
+I use Adam \cite{Kingma2015}, a common variant of gradient descent; the size of each step is the \textit{learning rate}.
+One pass over all training examples is an \textit{epoch}.
+
+A network can \textit{overfit}: memorize its training examples instead of learning a rule that generalizes.
+The standard defenses are to measure performance on a \textit{test set} the model never trains on; to hold out a separate \textit{validation set} and stop training when its performance stops improving (\textit{early stopping}); and to add a penalty on the size of the parameters (\textit{L2 regularization} or \textit{weight decay}).
+
+% =====================================================================
+\section{Prior Work}
+
+\subsection{Mean-Variance Optimization and Its Failure}
+
+Markowitz's mean-variance framework \cite{Markowitz1952} and the capital asset pricing model built on it \cite{Sharpe1964} define the problem this project starts from.
+Soon after, researchers documented that the framework breaks down with estimated inputs.
+\textcite{Merton1980} showed that expected returns are far harder to estimate than variances and covariances: precision for a mean improves only with the \textit{length} of the history, not with sampling it more often.
+\textcite{ChopraZiemba1993} quantified the consequence, finding that errors in means harm a mean-variance portfolio roughly an order of magnitude more than errors in covariances.
+These two papers motivate the project's framing: if the problem is the inputs and not the formula, a method that learns how much to trust the inputs could recover some of the lost performance.
+My simulation reproduces the Chopra and Ziemba result directly (Section~\ref{sec:results}).
+
+\subsection{Statistical Fixes for Estimation Error}
+
+The classical response is \textit{shrinkage}: replace noisy estimates with a blend of the estimate and a simpler target.
+\textcite{Jorion1986} shrinks the estimated means toward a common value using a Bayesian argument, and \textcite{LedoitWolf2004} shrinks the covariance matrix toward a well-conditioned target, choosing the blend analytically.
+These methods are hand-designed rules derived from statistical theory.
+This project asks whether a model can \textit{learn} a correction from data instead.
+Jorion's Bayesian view also gives a way to measure the best performance any method could achieve, which I use as a ``floor'' in Section~\ref{sec:metrics}.
+
+\subsection{Naive Diversification}
+
+\textcite{DeMiguel2009} compared fourteen optimized portfolio strategies with the even split on several real datasets and found that none consistently beat it out of sample, because the gains from optimization were eaten by estimation error.
+Their result sets the bar for this project's real-data test: beating the even split is the meaningful benchmark, and failing to beat it is the common outcome in the literature.
+
+\subsection{Machine Learning for Portfolios}
+
+Recent work applies deep learning directly to portfolio construction.
+\textcite{Zhang2020} train a neural network on real market data to output portfolio weights directly, optimizing the Sharpe ratio over the training period.
+Their approach learns from real price sequences, but real data provides only one history per stock and no known optimal portfolio, so the model can only be scored on realized performance.
+My project takes the opposite approach: train on simulated markets, where the optimal portfolio is known, and use real data only for testing.
+This makes the training signal exact and plentiful (a million histories instead of one), at the cost of depending on how realistic the simulator is.
+To keep that dependence visible, I calibrated the simulator against real stocks, using \textcite{Campbell2001} for typical levels of stock-specific volatility and estimating real betas and alphas directly (Section~\ref{sec:discussion}).
+
+% =====================================================================
+\section{Methods}
+
+Figure~\ref{fig:flow} summarizes the pipeline.
+All code is written in Python, using NumPy for simulation, scikit-learn \cite{Pedregosa2011} for the first model, and PyTorch \cite{Paszke2019} for the final model.
+
+\begin{figure*}
+    \centering
+    \includegraphics[width=.9\textwidth]{flow.png}
+    \caption{
+        The data pipeline. Each simulated market's true parameters define a perfect portfolio, which is used only to train and score the model; the model sees only summaries of noisy histories.
+    }
+    \label{fig:flow}
+\end{figure*}
+
+\subsection{Simulated Markets}
+
+Each simulated market has $N = 25$ stocks generated from a one-factor model.
+For each market, the market volatility is drawn uniformly from 10--30\% per year, and a typical stock-specific volatility level is drawn uniformly from 12--45\%.
+Each stock then receives:
+\begin{itemize}
+    \item a beta drawn from a normal distribution with mean 1.0 and standard deviation 0.35, clipped to $[0.2, 2.2]$;
+    \item a stock-specific volatility drawn around the market's typical level (standard deviation 8\%, clipped to $[8\%, 60\%]$);
+    \item an alpha drawn from a normal distribution with mean 0 and standard deviation 3\% per year.
+\end{itemize}
+The true expected return is $\mu_i = \beta_i \cdot 6\% + \alpha_i$ per year (a 6\% market premium), and the true covariance is $\Sigma = \sigma_m^2 \beta\beta^\top + \mathrm{diag}(\sigma_{\epsilon,i}^2)$, both converted to monthly units.
+
+For each market, the \textit{perfect portfolio} $w^*$ is Equation~\ref{eq:markowitz} applied to the true $\mu$ and $\Sigma$.
+This is the answer key: Markowitz is optimal when its inputs are exact.
+Some parameter combinations make stocks near-copies of one another, and the perfect portfolio then requires enormous offsetting long and short bets that no investor could hold.
+I therefore redraw any market whose perfect portfolio has gross exposure $\sum_i |w^*_i| > 4$; 43\% of draws are rejected.
+
+I generated 100,000 markets.
+They are split \textit{by market}: 80,000 for training (of which 8,000 are held out for validation) and 20,000 for testing, so no history from a test market is ever seen during training.
+
+\subsection{Histories and Features}
+
+From each market I simulate 10 independent \textit{histories}.
+Each history has a random length of 5 to 50 years and consists of monthly returns for all 25 stocks, drawn from a multivariate normal distribution with the market's true $\mu$ and $\Sigma$.
+Histories from the same market share the same answer key but differ by luck, and their varying lengths let the model learn how much to trust short versus long data.
+This gives 1,000,000 histories in total.
+
+Each history is summarized into the same information an investor (or the Markowitz formula) would use: the 25 sample means, the 25 sample volatilities, the 300 pairwise sample correlations, and the number of months, for 351 numbers.
+In the final model, I also append the formula's own answers computed from those same estimates: the Markowitz weights (clipped to $\pm 5$) and the minimum-variance weights, for 401 inputs in total.
+These extra inputs contain no new information, since they are computed from the 351 features, but they give the network a starting point that would otherwise require learning a $25 \times 25$ matrix inversion.
+
+Because simulated returns are independent from month to month, the means and covariances capture everything a history says about the market's parameters, so feeding the raw return sequence would add no information.
+This is why I use summary features rather than a sequence model such as the one of \textcite{Zhang2020}.
+A \textit{training example} is one history's input vector paired with its market's perfect portfolio $w^*$.
+All inputs are standardized using statistics from the training set only.
+
+\subsection{Model}
+
+The model is an MLP with two hidden layers of 128 and 64 ReLU units and 25 outputs.
+To guarantee that the output weights sum to one, any leftover is spread evenly across stocks: $w = z + (1 - \sum_i z_i)/N$, where $z$ is the raw output.
+This keeps the operation differentiable and avoids dividing by a sum that could be near zero.
+
+\subsection{Training: From a Plateau to the Final Model}
+
+The model went through two generations, and the change between them is one of the project's main findings.
+
+\paragraph{First generation (scikit-learn).}
+The first model used scikit-learn's \texttt{MLPRegressor}, which minimizes the mean squared error between predicted and perfect weights, with L2 regularization (strength chosen from $\{10^{-4}, 10^{-2}, 10^{-1}, 1\}$) and built-in early stopping.
+It reached a test loss of 3.38\% per year and then stopped improving.
+I ran four controlled experiments to find the bottleneck: more data (60,000 to 100,000 markets, and up to 1 million histories), different regularization strengths, more histories per market (3, 5, and 10 at a fixed total), and wider and deeper networks (up to six times wider).
+None moved the loss by more than 0.05 percentage points.
+
+\paragraph{Second generation (PyTorch).}
+I rewrote training in PyTorch with three changes.
+First, the loss function became the quantity being graded.
+Squared weight error treats every mistake equally, but a mistake on a volatile stock that moves with the rest of the portfolio costs far more than one on a calm stock.
+The exact cost of a prediction $\hat{w}$ is the certainty-equivalent loss, which (because both portfolios sum to one) simplifies to
+\begin{equation}
+\label{eq:loss}
+L(\hat w) = \mathrm{CE}(w^*) - \mathrm{CE}(\hat w) = \frac{\gamma}{2} (\hat w - w^*)^\top \Sigma (\hat w - w^*).
+\end{equation}
+I train directly on Equation~\ref{eq:loss}, using the market's true $\Sigma$.
+The true $\Sigma$ only scores the network's output; it is never an input, so the model still sees only the noisy history.
+Second, the optimizer halves the learning rate whenever validation loss stops improving for five epochs, and training stops after fifteen epochs without improvement.
+Third, early stopping uses held-out \textit{markets} rather than random rows; the scikit-learn version validated on rows from markets it was also training on, which leaked information.
+Training uses Adam with learning rate $10^{-3}$, batch size 512, and weight decay $10^{-5}$, and takes about 130 epochs (under three minutes on a laptop CPU).
+
+To separate the effect of the loss from the effect of the new training code, I also trained the identical PyTorch network on squared weight error as a control.
+Finally, I added the formula-answer inputs described above.
+
+\subsection{Real-Stock Test}
+
+For the real-data test I chose 25 large U.S. companies across eight sectors (technology, energy, finance, health care, consumer staples, consumer discretionary, industrials, and telecommunications), all trading since at least 1992, and downloaded split- and dividend-adjusted monthly prices through yfinance \cite{yfinance}.
+I chose the companies for sector balance rather than past performance, so that the test measures the method rather than how one sector performed.
+The backtest runs from January 2002 to October 2026 (298 months).
+Each month, every strategy chooses weights using only the previous 120 months, holds them for one month, and repeats.
+The model receives exactly the same 351 features (plus formula answers) computed from the real 120-month window.
+
+Because the simulated perfect portfolios often use short positions and leverage, I report the model both as-is and as a long-only version that sets negative weights to zero and rescales the rest to sum to one.
+I compare against the even split, the Markowitz formula, Ledoit-Wolf, and minimum-variance portfolios, each in unconstrained and long-only form.
+
+\subsection{Alternatives Considered}
+
+\textit{Training on real data} was rejected because real data has no answer key and provides only one history.
+\textit{Sequence models} (e.g., recurrent networks) were rejected because simulated returns carry no information beyond their means and covariances.
+A \textit{simulator calibrated to real volatility} was tested: it improved crash protection on real data (worst drawdown from $-47\%$ to $-40\%$) but did not consistently improve risk-adjusted returns, because the leverage filter then rejected 79\% of markets and kept unusually extreme ones.
+A \textit{linear model} baseline was not run and is noted as future work.
+
+% =====================================================================
+\section{Evaluation Metrics}
+\label{sec:metrics}
+
+\subsection{In Simulation}
+
+The primary metric is the certainty-equivalent loss of Equation~\ref{eq:loss}, reported as a percentage of return per year (``return given up'').
+It measures exactly what Markowitz optimizes, risk-adjusted return, and is zero only for the perfect portfolio.
+It is computed on all 200,000 test histories and averaged.
+I also report the \textit{win rate}, the share of test histories where the model's loss is lower than the even split's.
+
+To judge how good a loss is, I compute a \textit{Bayes floor}: the loss of a strategy that is given the true covariance and makes the best possible guess of the alphas from the history.
+Given a prior $\alpha_i \sim \mathcal{N}(0, \tau^2)$ with $\tau = 3\%$ per year, and the history's sample mean, the best guess is the posterior mean
+\begin{equation}
+\hat\alpha = \tau^2 (\tau^2 I + \Sigma / T)^{-1} (\hat\mu - \beta \cdot \pi),
+\end{equation}
+where $\pi$ is the market premium; this is the same Bayesian shrinkage idea as \textcite{Jorion1986}.
+Since this strategy knows more than the model (the true $\Sigma$), no method that sees only the history can beat it on average.
+I report what fraction of the gap between the even split and this floor the model closes.
+
+To check that results are not due to luck in training, I retrain the final model with three random seeds and the baseline with five.
+To test robustness outside the training range, I evaluate on 6,000 histories from 2,000 \textit{crisis} markets in which stocks move together (market volatility 25--45\%, stock-specific volatility 8--18\%, average correlation 0.72 versus 0.23) and perfect portfolios need up to $8\times$ leverage, double the training cap.
+
+\subsection{On Real Stocks}
+
+Real data has no perfect portfolio, so the loss cannot be computed.
+Instead I use standard measures of realized performance:
+\begin{itemize}
+    \item the \textit{Sharpe ratio} \cite{Sharpe1966}, average monthly return divided by its standard deviation, scaled to a year by $\sqrt{12}$ (no risk-free rate is subtracted, and all strategies are treated the same way); this is the main real-data metric because, like the simulation loss, it is risk-adjusted;
+    \item annualized volatility and \textit{maximum drawdown} (the largest peak-to-trough loss), which describe risk as an investor experiences it;
+    \item \textit{turnover}, the average share of the portfolio traded each month, as a proxy for trading costs;
+    \item the growth of \$1, for intuition only.
+\end{itemize}
+A 25-year Sharpe ratio is uncertain, so I estimate 95\% confidence intervals for each strategy's Sharpe ratio, and for its difference from the even split, with a paired block bootstrap \cite{Kunsch1989}: the 298 months are resampled in 12-month blocks 10,000 times, keeping consecutive months (and crises) together and applying the same resampled months to every strategy.
+
+\subsection{Metrics Not Used}
+
+$R^2$ and mean squared error on the weights were tracked as diagnostics but are not headline metrics: they measure how close the weights are, not how much money the errors cost, and in this project they disagreed with the loss (the best model by loss had a \textit{higher} weight error than the control).
+Raw total return is not used to rank strategies because Markowitz does not aim to maximize return.
+
+% =====================================================================
+\section{Results and Discussion}
+\label{sec:results}
+
+\subsection{Estimation Error Is the Problem}
+
+Table~\ref{tbl:ladder} compares portfolios that are each given more of the truth.
+The Markowitz formula gives up 41.3\% per year.
+Given the true covariance but estimated means, the loss is 20.5\%; given the true means but an estimated covariance, it is only 1.5\%.
+Errors in average returns therefore cost about 14 times more than errors in risk, consistent with \textcite{ChopraZiemba1993}.
+The formula's loss also falls steeply with more data, from 182\% per year with 5--10 years of history to 12\% with 35--50 years (Table~\ref{tbl:history}), even though the formula itself never changes.
+The problem is the inputs.
+
+\begin{table}
+    \footnotesize
+    \centering
+    \begin{tabular}{lr}
+        \toprule
+        \textbf{Portfolio} & \textbf{Loss (\%/yr)} \\
+        \midrule
+        Markowitz formula (estimated $\mu$, $\Sigma$) & 41.30 \\
+        True $\Sigma$, estimated $\mu$ & 20.50 \\
+        Even split & 5.08 \\
+        True $\Sigma$, means from beta only & 3.42 \\
+        \textbf{Final model} & \textbf{2.95} \\
+        Bayes floor (true $\Sigma$, best guess of $\mu$) & 2.66 \\
+        True $\mu$, estimated $\Sigma$ & 1.48 \\
+        \bottomrule
+    \end{tabular}
+    \caption{Average return given up per year on 200,000 test histories (lower is better).}
+    \label{tbl:ladder}
+\end{table}
+
+\subsection{The Model Recovers Most of the Achievable Gain}
+
+The final model gives up $2.955\% \pm 0.006\%$ per year (mean $\pm$ standard deviation over three seeds), compared with 5.08\% for the even split, and beats the even split in 91.8\% of test histories.
+It closes 87.9\% of the gap between the even split and the Bayes floor and is only 0.29 percentage points above the floor.
+It also beats a portfolio that knows the true covariance and sets expected returns from beta alone (3.42\%), so it extracts real information about expected returns from the history rather than defaulting to a safe answer.
+
+Table~\ref{tbl:progression} shows how each change contributed.
+The identical network trained on squared weight error in PyTorch already improved from 3.38\% to 3.18\%, a gain about 40 times the seed-to-seed spread; this shows that the first generation's plateau was largely an optimization problem (a fixed learning rate and early stopping after about 40 epochs), not a limit of the information in the data.
+Training on the certainty-equivalent loss added a further 0.05 points, even though it made the weight error slightly \textit{worse} (0.01175 to 0.01209): the model traded accuracy on weights that do not matter for accuracy on those that do.
+With the improved training, more data now helped (3.12\% to 3.05\%), whereas under scikit-learn it had not.
+Supplying the formula's answers as inputs gave the last 0.10 points, mostly on long histories, suggesting that a small network struggles to learn the matrix inversion on its own.
+Wider networks did not help in either generation.
+
+\begin{table}
+    \footnotesize
+    \centering
+    \begin{tabular}{lrr}
+        \toprule
+        \textbf{Change} & \textbf{Loss (\%/yr)} & \textbf{Win rate} \\
+        \midrule
+        scikit-learn baseline (5 seeds) & $3.383 \pm 0.005$ & 86.9\% \\
+        PyTorch, weight error (3 seeds) & $3.177 \pm 0.002$ & 88.5\% \\
+        PyTorch, CE loss (3 seeds) & $3.123 \pm 0.003$ & 90.2\% \\
+        + 1M histories & 3.050 & 91.6\% \\
+        + formula inputs (3 seeds) & $2.955 \pm 0.006$ & 91.8\% \\
+        \bottomrule
+    \end{tabular}
+    \caption{Effect of each training change. The first three rows use 300,000 histories (3 per market); the last two use 1,000,000 (10 per market). The even split loses 5.08\% in both.}
+    \label{tbl:progression}
+\end{table}
+
+Table~\ref{tbl:history} and Figure~\ref{fig:history} break the result down by history length.
+The model's advantage is smallest when data is scarcest: with 5--10 years it closes 70\% of the gap to the floor and beats the even split 80\% of the time, versus 92\% of the gap and 96\% of the time with 35--50 years.
+Short histories contain so little information about expected returns that even the floor is high (3.16\%).
+
+\begin{table}
+    \footnotesize
+    \centering
+    \begin{tabular}{lrrrr}
+        \toprule
+        \textbf{Years} & \textbf{Markowitz} & \textbf{Model} & \textbf{Floor} & \textbf{Gap closed} \\
+        \midrule
+        5--10 & 182.3 & 3.73 & 3.16 & 70\% \\
+        10--20 & 47.8 & 3.26 & 2.94 & 85\% \\
+        20--35 & 20.0 & 2.87 & 2.63 & 90\% \\
+        35--50 & 11.5 & 2.57 & 2.34 & 92\% \\
+        \bottomrule
+    \end{tabular}
+    \caption{Loss (\%/yr) by length of history. The even split loses about 5.08\% in every group.}
+    \label{tbl:history}
+\end{table}
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\linewidth]{sim_by_history.pdf}
+    \caption{Return given up per year by length of history, final model versus the even split, on 200,000 test histories.}
+    \label{fig:history}
+\end{figure}
+
+\paragraph{Memorization and robustness.}
+Several checks indicate the model is not memorizing.
+All results are on markets never seen in training; training and test loss are nearly identical (about 2.89\% versus 2.95\%); and retraining from scratch changes the result by less than 0.01 points.
+On crisis markets, which lie far outside the training range, the model (without formula inputs) lost 11.05\% per year versus 22.05\% for the even split and won 98\% of the time.
+However, it held about $2.7\times$ leverage where the perfect portfolios wanted $7.1\times$: it succeeded by staying cautious, not by solving the crisis.
+
+\subsection{Real Stocks}
+
+Table~\ref{tbl:real} and Figure~\ref{fig:real} show the real-data backtest.
+The Markowitz formula lost all of its value during the 2008 financial crisis, and Ledoit-Wolf shrinkage, the standard fix, still lost 98\%.
+Both traded heavily (232\% and 149\% of the portfolio per month).
+The model avoided this collapse: its long-only version grew \$1 to \$12.22 with lower volatility and a smaller worst drawdown than the even split, while trading about 13\% of the portfolio per month.
+
+\begin{table*}
+    \footnotesize
+    \centering
+    \begin{tabular}{lrrrrrr}
+        \toprule
+        \textbf{Strategy} & \textbf{Return/yr} & \textbf{Volatility/yr} & \textbf{Sharpe} & \textbf{Max drawdown} & \textbf{\$1 grows to} & \textbf{Turnover/month} \\
+        \midrule
+        Even split & 13.73\% & 15.22\% & 0.90 & $-44.6\%$ & \$22.33 & 0\% \\
+        Model, long-only & 11.03\% & 13.46\% & 0.82 & $-42.3\%$ & \$12.22 & 13\% \\
+        Model, shorts allowed & 10.37\% & 13.91\% & 0.74 & $-39.0\%$ & \$10.22 & 25\% \\
+        Minimum-variance, long-only & 10.30\% & 12.27\% & 0.84 & $-34.1\%$ & \$10.60 & 7\% \\
+        Markowitz, long-only & 15.72\% & 20.75\% & 0.76 & $-51.0\%$ & \$28.42 & 17\% \\
+        Ledoit-Wolf, shorts allowed & 1.66\% & 54.99\% & 0.03 & $-98.1\%$ & \$0.02 & 149\% \\
+        Markowitz, shorts allowed & $-3.54\%$ & 75.48\% & $-0.05$ & $-100\%$ & \$0.00 & 232\% \\
+        \bottomrule
+    \end{tabular}
+    \caption{Real-stock backtest, 25 stocks, January 2002 to October 2026, 120-month lookback, monthly rebalancing.}
+    \label{tbl:real}
+\end{table*}
+
+\begin{figure*}
+    \centering
+    \includegraphics[width=.85\textwidth]{real_growth.pdf}
+    \caption{Growth of \$1 on 25 real stocks, 2002--2026 (log scale). ``With shorting'' allows negative weights; ``no shorting'' is the long-only version.}
+    \label{fig:real}
+\end{figure*}
+
+However, the even split still finished ahead, with a higher Sharpe ratio (0.90 versus 0.82).
+The bootstrap shows this difference is not statistically significant: the long-only model's Sharpe ratio minus the even split's is $-0.08$ with a 95\% interval of $[-0.22, +0.06]$, and the model's Sharpe ratio is higher in only 13\% of resampled histories.
+Minimum-variance, a textbook alternative, also cannot be distinguished from the even split ($-0.06$, $[-0.26, +0.12]$), matching \textcite{DeMiguel2009}.
+The only strategy that was significantly worse than the even split was the first-generation model with short positions ($-0.30$, $[-0.58, -0.02]$); the final model's improvements removed that gap ($-0.16$, $[-0.44, +0.10]$).
+Trading costs do not change the conclusion: at a rough cost of 0.1\% per dollar traded, the long-only model's 13\% monthly turnover costs about 0.16\% per year.
+
+\subsection{Discussion: Why Simulation and Reality Differ}
+\label{sec:discussion}
+
+The model clearly solves the problem it was trained on, but the gain does not transfer to real stocks.
+To understand why, I compared the simulator's parameters with estimates from the real stocks, regressing each stock's monthly returns on the S\&P 500 from 1993 to 2026.
+The comparison points to several differences:
+\begin{itemize}
+    \item \textbf{Volatility.} Betas match closely (mean 1.00 simulated versus 0.99 real, same spread) and so do average correlations (0.23 versus 0.26), but simulated stocks are about 44\% more volatile (total volatility 41.7\% versus 28.9\%). Most of this comes from the design ranges and the rest from the leverage filter, which removes calm markets.
+    \item \textbf{Survivorship.} The real stocks' alphas average $+5.1\%$ per year, while simulated alphas average zero. This reflects survivorship bias: I could only choose companies that still exist and have long price histories. A model trained where alphas average zero treats strong recent performance as luck, which is the wrong prior for these particular stocks.
+    \item \textbf{Structure.} The simulator has a single market factor; real stocks also move in groups by sector, interest rates, and other forces.
+    \item \textbf{Stationarity and tails.} Each simulated market's parameters are fixed forever and returns are normally distributed. Real conditions change (2008, 2020), so ten-year-old data can mislead, and real markets have more extreme months than a normal distribution predicts.
+    \item \textbf{Leverage.} The perfect portfolios in simulation often short and borrow; the long-only real test removes those positions after the fact, so the model is used differently from how it was trained.
+\end{itemize}
+An alternative explanation is simply that the real test is too small: one 25-year history of 25 stocks cannot distinguish Sharpe ratios that differ by less than about 0.2.
+Both explanations are consistent with the data, and they are not exclusive.
+
+\paragraph{Limitations.}
+Regularization strength in the first generation was chosen on the test set, which makes those numbers slightly optimistic (the final model selects on a separate validation set).
+The real-data universe has survivorship bias, and the results come from one set of 25 stocks and one backtest period.
+The Bayes floor assumes a known covariance and the simulator's own prior, so it is a floor within the simulated world only.
+Portfolio sizes other than 25 stocks and a linear-model baseline were not tested.
+
+% =====================================================================
+\section{Ethical Considerations}
+
+\paragraph{Overconfidence in backtests.}
+Financial models are easy to oversell.
+A strategy can look excellent in simulation or in one historical backtest and then fail with real money, and researchers who try many variants on the same data will eventually find one that looks good by chance \cite{Bailey2014}.
+This project is exposed to that risk: I ran many experiments, and the real-data test reuses one period and one set of stocks.
+I mitigated it by reporting every strategy and experiment, including the ones that failed; by attaching confidence intervals to real-data results; and by stating plainly that the model does not beat the even split on real stocks.
+Nothing in this project should be read as investment advice.
+
+\paragraph{Bias in the data.}
+The real-stock universe consists of large companies that survived and prospered.
+Results built on such a sample overstate how well any strategy would have done, and I measured this bias directly (an average alpha of $+5\%$ per year).
+More broadly, the data reflects only large U.S. companies and the investors who own them.
+
+\paragraph{Who benefits.}
+Quantitative tools tend to benefit people who already have capital, data, and technical expertise.
+A model that improved risk-adjusted returns would mostly help large institutions, and opaque automated systems can amplify existing inequality while appearing objective \cite{ONeil2016}.
+On the other hand, one of this project's main lessons, that a simple even split is very hard to beat, is accessible to anyone and supports low-cost, diversified investing for individuals.
+
+\paragraph{Use of AI tools.}
+I used a large language model throughout the project, as permitted by the course: to help write and debug code, to suggest and discuss experiments, and to help draft this paper.
+I ran every experiment myself, checked every reported number against the logs produced by my code, and am responsible for the methods and conclusions presented here.
+
+% =====================================================================
+\section{Conclusion and Future Work}
+
+Within simulated markets, a neural network trained against known perfect portfolios learns to correct most of the estimation error that breaks the Markowitz formula, recovering about 88\% of the achievable gain over the even split.
+The largest improvements came from training on the quantity being evaluated and from fixing the optimization, not from more data or a larger network.
+On real stocks, the model avoids the formula's collapse and matches the even split within statistical uncertainty, but does not beat it, consistent with the literature on naive diversification.
+The clearest next step is a more realistic simulator, with several factors, parameters that change over time, heavier tails, and alphas calibrated to real data, combined with a long-only perfect portfolio that removes the need for the leverage filter, and a survivorship-free real-data universe.
+
+
+\printbibliography
+
+\appendix
+
+\section{Replication Instructions}
+
+The code is available at \url{https://github.com/roganmgibbons/SeniorCompsV1}.
+
+\paragraph{Requirements.}
+Python 3.10 or newer (developed on Python 3.14, macOS, Apple silicon).
+Install the pinned packages and the two not in the requirements file:
+\begin{lstlisting}[language=bash]
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+pip install torch==2.15.0 yfinance
+\end{lstlisting}
+Generating the full dataset needs about 10~GB of disk space and 8~GB of memory.
+No GPU is required.
+All commands are run from the repository root.
+
+\paragraph{1. Generate simulated markets.}
+\begin{lstlisting}[language=bash]
+# 100k markets x 3 histories, plus the crisis set
+python -m ml.dataset
+# 100k markets x 10 histories (final model)
+python -m ml.dataset --histories 10 \
+    --out train_100k_h10.npz --no-crisis
+\end{lstlisting}
+Data is written to \texttt{data/}. Random seeds are fixed, so the markets are identical on every run.
+
+\paragraph{2. Train the models.}
+\begin{lstlisting}[language=bash]
+# first generation (scikit-learn), saves model_100k
+python -m ml.train
+# final model (PyTorch, CE loss, formula inputs)
+python -u -m ml.train_ce --loss ce --extra formula \
+    --data train_100k_h10.npz --tag ce_h10_formula
+\end{lstlisting}
+
+\paragraph{3. Simulation experiments.}
+\begin{lstlisting}[language=bash]
+python -m experiments.exp09_bayes_floor \
+    --data train_100k_h10.npz --model model_ce_h10_formula
+python -m experiments.exp06_history_length \
+    --data train_100k_h10.npz --model model_ce_h10_formula
+python -m experiments.exp07_stress --model model_ce_h10
+python -m experiments.exp08_seeds
+\end{lstlisting}
+Seed runs of the final model use \texttt{--seed 1} and \texttt{--seed 2} with \texttt{ml.train\_ce}.
+
+\paragraph{4. Real-stock test.}
+\begin{lstlisting}[language=bash]
+python -m real.download main
+python -m real.download spy
+python -m real.experiments --model model_ce_h10_formula.joblib
+python -m real.sharpe_ci
+python -m real.growth_chart
+python -m real.real_params
+\end{lstlisting}
+Prices are downloaded live from Yahoo Finance, so later downloads include newer months and may differ slightly from the results reported here (data through October 2026).
+
+\section{Code Architecture Overview}
+
+The code is organized as a pipeline in four packages, each consuming the previous package's output files (Figure~\ref{fig:flow}).
+
+\begin{itemize}
+    \item \texttt{src/}: the core library, with no file input or output.
+    \texttt{artificial\_market.py} draws a market's true $\mu$ and $\Sigma$ from the factor model;
+    \texttt{sample.py} draws a history of returns;
+    \texttt{estimate.py} computes sample means and covariances;
+    \texttt{optimize.py} implements Equation~\ref{eq:markowitz} (used for both the perfect portfolio and the formula);
+    \texttt{metrics.py} computes the certainty equivalent and loss.
+    \item \texttt{ml/}: dataset generation and training.
+    \texttt{dataset.py} builds markets, histories, and 351-number feature vectors and saves them to \texttt{data/*.npz} (arrays \texttt{X} features, \texttt{y} perfect weights, \texttt{market\_id}, true \texttt{market\_mu} and \texttt{market\_Sigma}, Markowitz weights, and every simulated parameter);
+    \texttt{train.py} trains the scikit-learn model;
+    \texttt{train\_ce.py} and \texttt{torch\_model.py} train the PyTorch model and save it as \texttt{data/model\_<tag>.joblib}, a dictionary holding the model and its input scaler. The PyTorch model is wrapped to expose the same \texttt{predict} interface as scikit-learn, so every downstream script works with either generation.
+    \item \texttt{experiments/}: analyses of saved models on saved data. \texttt{common.py} reproduces the exact train/test split and loss computation used in training, so every experiment scores portfolios identically.
+    \item \texttt{real/}: the real-data test. \texttt{download.py} saves monthly prices to \texttt{data/real\_prices*.csv}; \texttt{experiments.py} runs the rolling backtest for all strategies; \texttt{sharpe\_ci.py}, \texttt{growth\_chart.py}, and \texttt{real\_params.py} produce the confidence intervals, growth chart, and parameter comparison.
+\end{itemize}
+
+To extend the project, a new market type (for example, a multi-factor market) only requires a new generator in \texttt{src/artificial\_market.py} and an option in \texttt{ml/dataset.py}; training, experiments, and the real-data test then work unchanged.
+A new strategy can be added to the backtest as one function in \texttt{real/experiments.py} that maps a $T \times 25$ return history to 25 weights.
+
+\end{document}
