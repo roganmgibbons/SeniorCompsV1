@@ -1,0 +1,24 @@
+train.npz: 60,000 test histories (same test markets as train.py)
+
+                       portfolio  mean %/yr   median
+----------------------------------------------------
+                       markowitz    42.242%  18.813%
+          true risk, meas. means    20.589%  14.477%
+          true means, meas. risk     1.497%   0.697%
+            true risk, beta only     3.432%   3.128%
+                     BAYES FLOOR     2.664%   2.444%
+        model (model_ce_formula)     3.020%   2.782%
+                      even split     5.081%   4.642%
+
+the floor: no method using only the history can average below 2.664% per year
+room between even split and the floor: 2.418% per year
+the model covers 85.3% of that room and is 0.356% per year above the floor
+
+by years of history (mean % per year)
+   years   markowitz noisy means  noisy risk       floor       model        even  covered
+  5-10       188.30%      56.34%       6.37%       3.16%       3.91%       5.10%    61.1%
+ 10-20        47.69%      27.74%       1.75%       2.94%       3.29%       5.07%    83.3%
+ 20-35        19.93%      14.90%       0.74%       2.63%       2.92%       5.08%    88.3%
+ 35-50        11.52%       9.49%       0.43%       2.35%       2.64%       5.08%    89.4%
+
+SUMMARY floor  data=train.npz  floor=2.664%  even=5.081%  noisy means=20.59%  noisy risk=1.50%  markowitz=42.24%  model=3.020%  covered=85.3%

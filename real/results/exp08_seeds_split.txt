@@ -1,0 +1,17 @@
+train.npz: 300,000 rows, hidden=(128, 64), alpha=0.1, seeds=[0, 1, 2, 3, 4], vary split=True
+  seed 0: iters= 38    22s  r2=0.233  model=3.388%  even=5.081%  markowitz=42.24%  win rate=86.7%
+  seed 1: iters= 29    16s  r2=0.227  model=3.416%  even=5.080%  markowitz=41.86%  win rate=87.1%
+  seed 2: iters= 22    12s  r2=0.233  model=3.399%  even=5.116%  markowitz=41.81%  win rate=86.9%
+  seed 3: iters= 48    26s  r2=0.239  model=3.380%  even=5.108%  markowitz=41.27%  win rate=86.7%
+  seed 4: iters= 30    18s  r2=0.234  model=3.386%  even=5.095%  markowitz=41.31%  win rate=87.2%
+
+               mean       sd      min      max
+   r2 test    0.233    0.004    0.227    0.239
+     model   3.394%   0.014%   3.380%   3.416%
+      even   5.096%   0.016%   5.080%   5.116%
+  win rate    86.9%     0.2%    86.7%    87.2%
+
+headline: model loses 3.394% +/- 0.014% per year (mean +/- sd over 5 seeds)
+rule of thumb: two settings that differ by less than ~0.028% are a tie
+
+SUMMARY seeds  data=train.npz  hidden=(128, 64)  vary_split=True  model=3.394%+/-0.014%  win rate=86.9%+/-0.2%

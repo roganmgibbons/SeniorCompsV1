@@ -1,0 +1,23 @@
+normal test: 60,000 histories from train.npz
+crisis: 6,000 histories from stress.npz
+
+                        normal test       crisis
+     avg measured corr         0.23         0.72
+ oracle leverage (med)         2.09         7.12
+  model leverage (med)         1.26         2.87
+crisis histories with avg correlation above the normal 99th percentile (0.51): 99.6%
+
+                model  markowitz     even  win rate  gap closed
+--------------------------------------------------------------
+ normal test    3.39%     42.24%    5.08%     86.7%       33.3%
+      crisis   11.38%     42.03%   22.05%     98.0%       48.4%
+
+median loss per year
+ normal test model=3.12%  markowitz=18.81%  even split=4.64%
+      crisis model=10.53%  markowitz=19.63%  even split=21.46%
+
+crisis split by oracle leverage (training data only went up to 4x)
+  inside  (<=4x)    18 rows  model=5.86%  markowitz=43.94%  even split=16.73%  win rate=100.0%
+  outside (4-8x) 5,982 rows  model=11.40%  markowitz=42.03%  even split=22.07%  win rate=98.0%
+
+SUMMARY stress  model=model_100k  model=11.38%  even=22.05%  markowitz=42.03%  win rate=98.0%

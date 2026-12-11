@@ -1,0 +1,13 @@
+real_prices.csv / model_100k.joblib: 298 months (Jan 2002 to Oct 2026), lookback 120, 10,000 block-bootstrap draws of 12-month blocks
+
+        strategy  sharpe      95% interval   minus even split      95% interval  P(better)
+--------------------------------------------------------------------------------------------
+           model    0.61   [ 0.16,  1.08]              -0.30   [-0.58, -0.02]       2.0%
+        model LO    0.78   [ 0.33,  1.28]              -0.12   [-0.27, +0.04]       7.4%
+ min-variance LO    0.84   [ 0.43,  1.29]              -0.06   [-0.26, +0.12]      24.3%
+      even split    0.90   [ 0.49,  1.39]
+
+P(better) = share of resampled histories where the strategy's Sharpe beats even split's.
+A difference interval that contains 0 means the two cannot be told apart with this much data.
+
+SUMMARY sharpe_ci  model=model_100k.joblib  lookback=120  model LO=0.78  even=0.90  diff=-0.12 [-0.27, +0.04]  P(model LO better)=7.4%

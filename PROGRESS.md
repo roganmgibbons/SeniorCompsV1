@@ -1,6 +1,29 @@
 # SeniorComps progress log
 
-Last updated: Thu Oct 29, 2026
+Last updated: Tue Nov 17, 2026
+
+## CURRENT HEADLINE RESULTS (Nov 17, 2026), use these in the paper and poster
+
+Best model: data/model_ce_h10_formula.joblib (ml/train_ce.py: pytorch MLP 128x64, trained on CE loss,
+1M rows = 100k markets x 10 histories, inputs = 351 features + Markowitz & min-variance weights).
+Held-out markets, return given up per year (exp09, train_100k_h10 test set, 200k histories):
+| portfolio | loss %/yr |
+| Markowitz (formula, estimated inputs) | 41.30 |
+| even split (1/N) | 5.08 |
+| sklearn model (old baseline, 5 seeds) | 3.38 +/- 0.01 |
+| **best model** (3 seeds) | **2.955 +/- 0.006** (beats even split in 91.8% of histories) |
+| exact Bayes floor (best possible from the history) | 2.66 |
+-> the model covers 87.9% of the room between even split and the best possible; 0.29%/yr above the floor.
+A. Estimation error: Markowitz loss falls 188% -> 10% from 5 to 50 years of history (exp06). Noisy MEANS
+   cost 20.5%/yr vs noisy RISK 1.5%/yr (exp09): errors in expected returns are what break Markowitz.
+B. Recovery: sklearn 3.38 -> better training 3.18 -> CE loss 3.12 -> 1M rows 3.05 -> formula inputs 2.95.
+   Short histories are the hardest (5-10 yr: 70% of room covered; 35-50 yr: 91.5%).
+C. Outside training: crisis markets 11.05% vs even 22.05%, wins 98% (exp07). Real stocks 2002-2026:
+   model long-only Sharpe 0.82 vs even split 0.90 (difference -0.08, 95% CI [-0.22, +0.06], not
+   significant); smaller worst drop (-42% vs -45%). Long-short model: old one was SIGNIFICANTLY worse than
+   even split (-0.30 [-0.58, -0.02]); new one is not (-0.16 [-0.44, +0.10]). Min-variance LO also ties
+   even split (-0.06 [-0.26, +0.12]), as in DeMiguel et al. (2009).
+Older sections below are kept as the history of the project; numbers there are superseded.
 
 ## Thesis (keep this in mind for every change)
 
@@ -649,3 +672,279 @@ real-data Sharpe varied only between 0.58 and 0.67 (0.74-0.78 long-only), while 
 0.90. Model changes did not close the gap; the evidence points instead to differences between the
 simulator and real markets: survivorship-driven positive alphas, higher simulated volatility, and a
 one-factor structure."
+
+### Mon Nov 16, 2026 (evening): audit follow-up, three new experiments (scripts added, results pending)
+Audit of every random element found 3 big unmeasured ones: history length, crisis markets
+(stress.npz built Nov 10, never run), and training seed (every result = random_state 0).
+New files (train.py and all saved models untouched):
+- experiments/common.py: same 80/20 market split as train.py (default_rng(0)), predict + sum-to-1 fix,
+  vectorized CE loss (same formula as src.metrics.ce_loss). Checked: reproduces train.py exactly
+  (model 3.39%, markowitz 42.24%, even 5.08% on train.npz / model_100k).
+- experiments/exp06_history_length.py: test loss by 5-year history bucket (X[:, -1] = months),
+  plus figure figures/loss_by_history_<model>.png. No training.
+- experiments/exp07_stress.py: model_100k on the 2,000 crisis markets (x3 histories) vs the normal
+  test set; also splits crisis rows by oracle leverage <=4x (inside training range) vs 4-8x.
+- experiments/exp08_seeds.py: retrains baseline with seeds 0-4 (init + early-stopping slice);
+  --vary-split also changes the test markets. Nothing saved. ~25-40 s per seed.
+Note: printing to 2 decimals hid the seed spread (showed +/- 0.00%), so exp08 prints 3 decimals.
+
+### Tue Nov 17, 2026: results, exp06 (history length) and exp07 (crisis stress test)
+Logs: real/results/exp06_history.txt, exp07_stress.txt. Figure: figures/loss_by_history_model_100k.png
+
+exp06, loss per year by years of history (train.npz test set, model_100k):
+| years | model | markowitz | even | win rate | gap closed |
+| 5-10  | 4.31% | 188.30% | 5.10% | 64.9% | 15.4% |
+| 10-15 | 3.70% | 60.03% | 5.07% | 82.0% | 27.1% |
+| 20-25 | 3.34% | 24.88% | 5.06% | 88.9% | 33.9% |
+| 45-50 | 3.03% | 10.00% | 5.09% | 92.3% | 40.6% |
+- Markowitz loss falls 19x with more history (188% -> 10%): direct evidence the failure is estimation
+  error, not the formula. Even at 50 years Markowitz still loses 3x the model.
+- Model is much less sensitive to history (4.31% -> 3.03%) and its edge over even split GROWS with
+  history (gap closed 15% -> 41%). With 5-10 years the model barely beats even split (65% of the time).
+- Even split is flat (~5.08%) as expected, it uses no data -> sanity check passed.
+
+exp07, crisis stress test (6,000 crisis histories, never trained on):
+| | model | markowitz | even | win rate | gap closed |
+| normal test | 3.39% | 42.24% | 5.08% | 86.7% | 33.3% |
+| crisis      | 11.38% | 42.03% | 22.05% | 98.0% | 48.4% |
+- Crisis markets are far outside training: avg correlation 0.72 vs 0.23 (99.6% above the normal 99th
+  percentile); oracle leverage median 7.1x vs 2.1x; 5,982 of 6,000 rows above the 4x training cap.
+- Every strategy loses more in a crisis, but the model's RELATIVE edge grows: it halves even split's loss
+  and wins 98% of the time.
+- Caveat: model leverage stays ~2.9x while the oracle wants ~7.1x, so the model is conservative, not
+  "solving" the crisis. Crises here = higher vol + correlation only (same expected returns), not a crash.
+exp08 (seeds): first attempt's log file was empty while running: python buffers print output when piped
+into tee, so nothing appears until the script ends. Use python -u to see lines live.
+
+### Tue Nov 17, 2026: exp08 error bars (5 seeds, baseline 128x64, train.npz)
+Logs: real/results/exp08_seeds.txt, exp08_seeds_split.txt
+- Seed changes init + early-stopping slice only: model 3.383% +/- 0.005% (sd), win rate 86.9% +/- 0.2%
+- Seed also changes the test markets:            model 3.394% +/- 0.014%, even 5.096% +/- 0.016%
+- Training luck is tiny. Rule: settings that differ by < ~0.03%/yr are a tie.
+- Re-reading earlier results with this: 512x256 (3.34%) vs baseline (3.38-3.39%) = ~0.05%, about
+  3-4 sd -> real but small. 100k x 10 (3.37%) vs 100k x 3 (3.39%) = borderline tie.
+- Paper sentence: "Across five random seeds the baseline loses 3.38% +/- 0.01% per year, so the
+  plateau at ~3.4% is a property of the setup, not of an unlucky training run."
+
+### Tue Nov 17, 2026: Experiment 5, train on the score (CE loss) instead of weight error
+Idea: sklearn minimizes plain squared error on the 25 weights (every mistake costs the same), but we
+grade on CE loss = (gamma/2) d' Sigma d, d = w_hat - w* (exact, because weights sum to 1 and the mu
+term cancels). Training on CE weights mistakes by risk. True Sigma is used only to SCORE training
+answers, never as an input, so the model still sees only the 351 history numbers.
+New files: ml/torch_model.py (network + sklearn-style wrapper, so saved models work in real/ scripts and
+exp06/exp07 unchanged), ml/train_ce.py (--loss ce | mse). Requires: pip install torch.
+Design: --loss mse is the fair control (same pytorch network, data, split, optimizer, stopping rule).
+Also fixes a known issue: early stopping validates on held-out MARKETS (10% of training markets),
+not random rows. Both runs stop on validation CE loss. Adam lr 1e-3, batch 512, wd 1e-5,
+LR halves after 5 flat epochs, stop after 15.
+Smoke test (cloud, 3k markets only, 25 epochs): ce 4.19% vs mse 4.75% (even 5.14%). Promising, but tiny data.
+
+### Tue Nov 17, 2026: Experiment 5 RESULTS, the ~3.4% plateau is broken
+Logs: real/results/log_torch_mse.txt, log_ce.txt. Models: data/model_torch_mse.joblib, data/model_ce.joblib
+| run | loss trained on | model %/yr | win rate | weight mse | 5-10 yr | 35-50 yr | epochs | secs |
+| sklearn baseline (5 seeds) | weight mse | 3.383 +/- 0.005 | 86.9% | 0.01266 | 4.31% | ~3.05% | ~40 | ~25 |
+| pytorch control | weight mse | 3.179 | 88.5% | 0.01175 | 4.06% | 2.84% | 94 | 24 |
+| pytorch | CE loss | 3.122 | 90.1% | 0.01209 | 3.81% | 2.83% | 95 | 32 |
+(markowitz 42.24%, even split 5.08% for all; same test markets)
+Two separate findings:
+1. Same network, same weight-MSE target, better training = 3.38% -> 3.18% (0.20%, ~15 sd of seed noise).
+   Differences from sklearn: learning rate halves when validation stalls (each halving visibly drops val
+   loss: epoch 16->17 3.29->3.24, 24->25 3.23->3.19), ~95 epochs instead of ~40, weight decay 1e-5,
+   validation by market. sklearn's adam keeps a constant learning rate and stops early.
+   -> CORRECTION to earlier conclusion: the ~3.4% plateau across data/width/histories was at least partly
+   an OPTIMIZATION limit of the sklearn setup, not purely an information limit.
+2. Training on CE loss: 3.18% -> 3.12% (0.06%, about 2x the tie threshold; needs seeds to confirm).
+   Weight MSE gets WORSE (0.01175 -> 0.01209) while CE improves: the model trades accuracy on weights that
+   don't matter for accuracy on the ones that cost money. Biggest gain on short histories
+   (5-10 yrs: 4.06% -> 3.81%, win rate 71% -> 74.5%), where estimation error is worst.
+Overall: 3.38% -> 3.12%; gap closed vs even split 33% -> 39%; vs approx Bayes floor 2.66%: ~70% -> ~81%
+(floor must be recomputed exactly now that the model is this close to it).
+
+### Tue Nov 17, 2026: Experiment 5b, seeds + capacity + data with the pytorch trainer
+Logs: real/results/log_torch_mse_s*.txt, log_ce_s*.txt, log_ce_512.txt, log_ce_h10.txt, log_ce_h10_512.txt
+| run | data | hidden | model %/yr | win rate | epochs | secs |
+| weight mse, seeds 0/1/2 | 300k | 128x64 | 3.177 +/- 0.002 (3.179/3.175/3.176) | 88.5% | ~97 | 25 |
+| CE loss, seeds 0/1/2    | 300k | 128x64 | 3.123 +/- 0.003 (3.122/3.121/3.126) | 90.2% | ~92 | 31 |
+| CE loss | 300k | 512x256 | 3.136 | 89.5% | 38 | 24 |
+| CE loss | 1M (100k x 10) | 128x64 | **3.050** | **91.6%** | 117 | 145 |
+| CE loss | 1M (100k x 10) | 512x256 | 3.073 | 91.2% | 34 | 143 |
+- CE vs weight-MSE gain CONFIRMED: 0.054%/yr, ~20x the seed sd. Seed noise in pytorch is tiny (0.002-0.003).
+- Bigger network still does NOT help (3.136 vs 3.123; 3.073 vs 3.050). It stops early (34-38 epochs),
+  likely overfitting with weight decay 1e-5. Capacity is not the bottleneck.
+- More data NOW helps: 300k -> 1M rows = 3.12% -> 3.05% (0.07%). With sklearn the same change gave only
+  0.02% (3.39 -> 3.37): the old optimizer could not use the extra data.
+  Note: the 1M file has different test histories (even 5.077 vs 5.081, markowitz 41.30 vs 42.24), so
+  cross-file comparisons carry slight extra noise, but 0.07% is well beyond it.
+- Best model so far: data/model_ce_h10.joblib (CE loss, 128x64, 1M rows) = 3.05%/yr, wins 91.6%.
+  Journey: sklearn 3.38 -> better training 3.18 -> CE loss 3.12 -> more data 3.05.
+
+### Tue Nov 17, 2026: Experiment 6 (#4) set up: give the model the formula's answers as inputs
+ml/train_ce.py --extra formula: adds 50 inputs (25 Markowitz weights clipped to +/-5, 25 minimum-variance
+weights) -> 401 inputs. Both are rebuilt from the 351 features themselves (ml/torch_model.formula_weights),
+so no new information leaks in; checked: rebuilt Markowitz matches stored w_markowitz to 2e-14.
+The FormulaFeatures object replaces the scaler in the saved bundle, so real/ scripts work unchanged.
+Question: does starting from the formula's answer help the model, or does it already compute it?
+Smoke test (3k markets, 25 epochs): 4.07% with formula inputs vs 4.19% without. Full runs pending.
+
+### Tue Nov 17, 2026: Experiment 6 (#4) RESULTS: formula answers as inputs help
+Logs: real/results/log_ce_formula.txt, log_ce_h10_formula.txt
+| run | data | model %/yr | win rate | 5-10 yr (win) | 35-50 yr | weight mse |
+| CE | 300k | 3.123 (3 seeds) | 90.2% | 3.81% (74.5%) | 2.83% | 0.01209 |
+| CE + formula inputs | 300k | 3.020 | 90.5% | 3.91% (73.1%) | 2.64% | 0.01129 |
+| CE | 1M | 3.050 | 91.6% | 3.69% (78.6%) | 2.72% | 0.01173 |
+| **CE + formula inputs** | **1M** | **2.951** | **91.8%** | **3.73% (79.6%)** | **2.57%** | **0.01100** |
+- Formula inputs cut loss by 0.10%/yr at BOTH data sizes (~30x seed sd). Gain is mostly on LONG histories
+  (35-50 yr: 2.83 -> 2.64), where Markowitz's answer is reliable enough to be worth starting from.
+- Interpretation: the network was not computing the formula well itself (inverting a 25x25 covariance is
+  hard for a small MLP). It does better correcting the formula's answer than rebuilding it.
+- NEW BEST MODEL: data/model_ce_h10_formula.joblib = 2.95%/yr (even 5.08%): removes 42% of even split's
+  loss. vs approx floor 2.66%: ~88% of the way. The 35-50 yr bucket (2.57%) is already BELOW the old
+  2.66% floor estimate (fine, the floor varies with history length, but the floor must be recomputed).
+  Full journey: sklearn 3.38 -> training 3.18 -> CE loss 3.12 -> 1M rows 3.05 -> formula inputs 2.95.
+
+### Tue Nov 17, 2026: model_ce_h10 (CE, 1M rows, no formula inputs) on crisis + real data
+Logs: real/results/exp06_history_ce_h10.txt, exp07_stress_ce_h10.txt, experiments_ce_h10.txt
+Figure: figures/loss_by_history_model_ce_h10.png
+- exp06: 3.69% (5-10 yr, win 78.6%) -> 2.72% (45-50 yr, win 94.8%); gap closed 27.5% -> 46.5%
+  (old sklearn model: 15.4% -> 40.6%). Biggest improvement on short histories.
+- exp07 crisis: 11.05% vs even 22.05% (old 11.38%), win 98.0%, gap closed 49.9%. Leverage 2.73x vs 7.12x.
+  Crisis performance basically unchanged: the simulation gains did not come from crisis-type markets.
+Real data, model LO (long-only) Sharpe, old model_100k -> model_ce_h10 (even split):
+| test | old | new | even | new max drawdown (old / even) |
+| 10-yr lookback 2002-2026 | 0.78 | 0.83 | 0.90 | -40.7% (-47.0 / -44.6) |
+| 5-yr lookback 1997-2026 | 0.87 | 0.91 | 0.96 | -39.7% (-46.4 / -44.6) |
+| 20-yr lookback 2012-2026 | 1.06 | 0.93 | 1.14 | -23.7% (-22.0 / -23.0) |
+| 2002-2007 | 0.72 | 0.84 | 0.97 | |
+| 2008-2009 | -0.43 | -0.40 | 0.01 | -39.6% (-44.1 / -41.5) |
+| 2010-2019 | 1.26 | 1.28 | 1.21 | model beats even split |
+| 2020-2026 | 0.88 | 0.88 | 0.96 | |
+- Better simulation model partly transfers: Sharpe gap to even split narrows 0.12 -> 0.07 (main test),
+  and max drawdown is now SMALLER than even split's (-40.7% vs -44.6%). Exception: 20-yr lookback got worse.
+- Long-short model Sharpe 0.61 -> 0.58: still poor, shorting is where simulation and reality disagree most.
+- Caution: a Sharpe ratio over ~25 years has a standard error of roughly 0.2, so 0.83 vs 0.90 is NOT a
+  statistically meaningful gap either way. -> add Sharpe confidence intervals before claiming anything.
+
+### Tue Nov 17, 2026: exp09 exact Bayes floor (script added, results pending)
+experiments/exp09_bayes_floor.py scores every test history with a ladder of portfolios that each know
+more truth than the model: markowitz; true risk + measured means (cost of noisy MEANS); true means +
+measured risk (cost of noisy RISK); true risk + beta-only means; BAYES FLOOR = true risk + posterior-mean
+alpha (alpha_hat = tau^2 (tau^2 I + Sigma/T)^-1 (mu_hat - beta x premium), tau = 3%/yr). The floor knows
+the true covariance, so it is a genuine lower bound for any method that sees only the history.
+Optional --model places a model on the ladder and reports the % of (even split -> floor) it covers.
+Smoke test (3k markets): floor 2.73% (close to the old 2.66% estimate); noisy means 20.5% vs noisy risk
+1.5%: errors in the MEANS cause ~13x more loss than errors in the risk (matches Chopra & Ziemba 1993).
+
+### Tue Nov 17, 2026: exp09 exact Bayes floor RESULTS + real data for the best model
+Logs: real/results/exp09_floor_300k.txt, exp09_floor_1M.txt, experiments_ce_h10_formula.txt
+| ladder (1M test set, %/yr) | all | 5-10 yr | 10-20 | 20-35 | 35-50 |
+| markowitz | 41.30 | 182.28 | 47.80 | 20.01 | 11.52 |
+| true risk, measured means | 20.50 | 55.73 | 27.80 | 14.96 | 9.51 |
+| true means, measured risk | 1.48 | 6.30 | 1.74 | 0.75 | 0.43 |
+| true risk, beta-only means | 3.42 | | | | |
+| BAYES FLOOR | 2.659 | 3.16 | 2.94 | 2.63 | 2.34 |
+| model_ce_h10_formula | 2.951 | 3.73 | 3.26 | 2.87 | 2.57 |
+| even split | 5.077 | 5.08 | 5.10 | 5.07 | 5.07 |
+| % of room covered | 87.9% | 70.1% | 85.1% | 90.1% | 91.5% |
+- Old 2.66% floor estimate CONFIRMED exactly (2.664% on train.npz test, 2.659% on 1M test).
+- model_ce_formula (300k): 3.020%, covers 85.3%. Best model (1M): 2.951%, covers 87.9%, 0.29% above floor.
+- Means vs risk: noisy means cost ~14x more than noisy risk. Chopra & Ziemba (1993) found the same.
+- The model beats "true risk, beta-only means" (3.42%) without knowing the true risk: it extracts real
+  information about expected returns from the history, not just a safe default.
+- Remaining gap is concentrated in short histories (5-10 yr: 0.57% above floor vs 0.23% at 35-50 yr).
+Real data, model_ce_h10_formula (Sharpe; even split in brackets):
+| test | long-short model | model LO | min-var LO | even |
+| 10-yr lookback 2002-26 | 0.74 (old 0.61/0.58) | 0.82 | 0.84 | 0.90 |
+| 5-yr lookback 1997-26 | 0.88 (old 0.61) | 0.95 | 0.87 | 0.96 |
+| 20-yr lookback 2012-26 | 0.79 | 0.97 | 1.01 | 1.14 |
+| 2002-07 | 0.69 | 0.79 | 1.00 | 0.97 |
+| 2008-09 | -0.62 | -0.38 | -0.28 | 0.01 |
+| 2010-19 | 1.10 | 1.22 | 1.16 | 1.21 |
+| 2020-26 | 0.92 | 0.94 | 0.86 | 0.96 |
+- Biggest real-data change: the LONG-SHORT model improves a lot (0.58 -> 0.74 main, 0.61 -> 0.88 5-yr),
+  now close to min-variance. Formula inputs make its shorts much less harmful.
+- Long-only: about the same as model_ce_h10 (0.82 vs 0.83); ties even split on 5-yr (0.95 vs 0.96) and
+  2010-19 (1.22 vs 1.21), worst drop -42.3% vs -44.6%. Still behind on 20-yr lookback and 2008-09.
+
+### Tue Nov 17, 2026: error bars for the best model (ce_h10_formula, 3 seeds)
+Logs: real/results/log_ce_h10_formula_s1.txt, _s2.txt (seed 0 = log_ce_h10_formula.txt)
+- seeds 0/1/2: 2.951 / 2.962 / 2.952 -> 2.955% +/- 0.006%/yr; win rate 91.8 / 91.6 / 91.9%.
+- Covers (5.077 - 2.955) / (5.077 - 2.659) = 87.8% of the room to the Bayes floor.
+- As stable as the sklearn baseline (+/- 0.005). Final simulation number: 2.955 +/- 0.006.
+ML side frozen at this model unless a later experiment needs a retrain.
+
+### Tue Nov 17, 2026: real/sharpe_ci.py added (Sharpe confidence intervals), results pending
+Reruns the 10-yr-lookback backtest for model, model LO, min-variance LO, even split; then a paired
+12-month block bootstrap (10,000 draws) gives a 95% interval for each Sharpe and for each Sharpe MINUS
+even split's, plus P(better) = share of resampled histories where the strategy beats even split.
+Checked against real/experiments.py: min-variance LO 0.84 and even split 0.90 reproduce exactly.
+Smoke test with a throwaway model trained on only 3k markets: Sharpe intervals are about +/-0.45 wide,
+difference intervals about +/-0.15-0.2. That throwaway model scored model LO 0.94 (> even 0.90), a
+reminder that real-data Sharpe differences at this size are noise-level and do not track simulation quality.
+
+### Tue Nov 17, 2026: Sharpe confidence intervals RESULTS (real/sharpe_ci.py, 10-yr lookback, 2002-2026)
+Logs: real/results/sharpe_ci_ce_h10_formula.txt, sharpe_ci_100k.txt. 298 months, 10,000 paired 12-month
+block-bootstrap draws.
+| strategy | Sharpe [95% CI] | minus even split [95% CI] | P(better than even) |
+| new model (long-short) | 0.74 [0.32, 1.20] | -0.16 [-0.44, +0.10] | 12.3% |
+| old model (long-short) | 0.61 [0.16, 1.08] | -0.30 [-0.58, -0.02] | 2.0% |
+| new model LO | 0.82 [0.39, 1.31] | -0.08 [-0.22, +0.06] | 12.9% |
+| old model LO | 0.78 [0.33, 1.28] | -0.12 [-0.27, +0.04] | 7.4% |
+| min-variance LO | 0.84 [0.43, 1.29] | -0.06 [-0.26, +0.12] | 24.3% |
+| even split | 0.90 [0.49, 1.39] | | |
+- No strategy is statistically distinguishable from even split except the OLD long-short model, which was
+  significantly worse. The new model removed that: the simulation improvements made the real-data
+  shorting problem go from significant to not significant.
+- The model still LEANS behind even split (worse in ~87% of resamples), so the honest wording is
+  "statistically indistinguishable from even split, with the point estimate slightly behind".
+- Even the textbook alternative (min-variance) cannot beat 1/N here; DeMiguel, Garlappi & Uppal (2009)
+  report the same. Each Sharpe alone is uncertain by about +/-0.45 over 25 years.
+Paper sentence: "On 25 real stocks from 2002 to 2026, no strategy's Sharpe ratio differed significantly
+from the even split (95% block-bootstrap intervals all contain zero), except the original model's
+long-short portfolio, which the improved model brought back within range."
+
+### Tue Nov 17, 2026: poster plan (mock session Thu Nov 19; final early December)
+Decision: poster = simulation story only. Title hook "Machine Learning for Portfolio Optimization".
+Main graphic: experiments/poster_figures.py -> figures/poster_ladder.png/.pdf (Markowitz 41.3 off-chart,
+even 5.08, first model 3.38, final model 2.96 [mean 2.955], Bayes floor 2.66; "captures 88%" callout).
+Optional 2nd graphic: loss by years of history for the final model (exp06 on train_100k_h10.npz).
+Real data, crisis, Sharpe CIs, plateau story -> 1-2 lines on the poster at most; full detail in the paper.
+Poster size: Keynote slide must be set to 3456 x 2592 pt (48 x 36 in); template was 56 x 35 in.
+Thu Nov 19: added figures/poster_flow.png/.pdf (tall 5-step data-flow diagram for the poster Methods box,
+generated by experiments/poster_figures.py). Old flow diagrams (flow_inputs_outputs, pipeline_detailed) are
+landscape and outdated (3.54%, sklearn settings), so not used on the poster.
+Thu Nov 19: poster Results switched to figures/poster_simple.png/.pdf (x = years of history, y = return given
+up per year; model vs even split, Markowitz noted as off-chart; numbers from exp09_floor_1M.txt 4 groups).
+Bayes floor dropped from the poster (Rogan not comfortable presenting it); stays in the paper.
+Thu Nov 19: poster framing decision: honest two-part Results. (A) simulation chart (poster_simple), (B) real
+stocks chart figures/poster_real.png/.pdf: Sharpe minus even split with 95% block-bootstrap ranges (first model
+long-short, final long-short, final long-only, min-variance LO). Message: works in simulation; on real stocks
+no strategy beats even split, final model is a statistical tie (fell short of beating 1/N; fixed the first
+model's significant underperformance).
+Thu Nov 19: poster real-data graphic changed to "$1 grew into" (Sharpe-difference chart too technical for the
+poster; it stays in the paper). real/growth_chart.py -> figures/poster_growth.png/.pdf: 10-yr lookback
+backtest 2002-2026 for even split, final model (no shorting / with shorting), Markowitz formula (drawn until
+it loses everything, Apr 2009). Expected from experiments_ce_h10_formula.txt: even $22, model LO $12, model $10.
+Thu Nov 19: growth_chart.py now also draws Ledoit-Wolf (unconstrained, ends ~2 cents) to show the textbook fix
+also fails. Note: figures/real_backtest.png (Nov 5) uses the OLD model_100k (model ends ~$7); do not use it on
+the poster. Poster center = poster_simple (simulation) + poster_growth (real stocks, final model).
+Thu Nov 19: poster charts unified: both scripts use Avenir Next (the Keynote template font, falls back to
+Helvetica/Arial), no titles inside charts (poster box headings are the titles), flow diagram text enlarged
+for poster scale. Regenerate all on the Mac: python -m experiments.poster_figures; python -m real.growth_chart
+Thu Nov 19: poster layout v2: center column = wide flow chart (figures/poster_flow_wide.pdf, new in
+poster_figures.py) on top, simulation chart + real-stock chart side by side below; Methods box = one line per
+flow-chart step. Considering moving off Keynote (options: Claude Design canvas, PowerPoint, Canva, Figma).
+Sun Nov 22: poster moved out of Keynote into a Claude Design canvas (48 x 36 in = 4608 x 3456 px):
+https://claude.ai/artifact/EdcP9ei8yKU7tgVGZrme3D . Charts embedded as SVG re-rendered from the final model
+(numbers re-checked: even $22.33, model LO $12.22, model $10.22, Ledoit-Wolf $0.02, Markowitz bust Apr 2009).
+Layout: Intro + Methods (5 numbered steps) | How it works (wide flow) + Results (simulation, real stocks) |
+Takeaways, Key terms, Literature, Acknowledgments (placeholder). Export: Share > Export > PDF.
+Sun Nov 22: poster finalized in the Design canvas: Times New Roman, navy accent (#1F3A5F), expanded Methods,
+real-stock portfolio panel (bottom left; 25 stocks by sector incl. QCOM, not Southern Co.), Key terms:
+Even split, Markowitz formula, Score, Estimation error. Turnover not on poster (measured: real backtest,
+10-yr lookback, avg monthly turnover model LO 0.13, model 0.25, markowitz 2.32, ledoit-wolf 1.49, even 0).
+Sun Nov 22 (evening): feedback from uncle + dad applied to the poster: research question added to Intro;
+Methods 1 lists the simulation distributions; Methods 5 reworded; Key term "Score" now says risk-adjusted
+(CE loss = return minus risk penalty, what Markowitz optimizes); real-stock bullets add risk-adjusted view
+(model LO Sharpe 0.82 vs even 0.90, vol 13.5% vs 15.2%, worst drop -42% vs -45%); real chart relabeled
+"long-only" / "shorts allowed" with a one-line definition. Key answer to "why compare returns?": simulation
+score is already risk-adjusted; the $1 chart is for intuition, the Sharpe comparison gives the same verdict.

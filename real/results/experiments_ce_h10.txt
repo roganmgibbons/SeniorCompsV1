@@ -1,0 +1,61 @@
+real_prices.csv: 25 stocks, 418 months, Jan 1992 to Oct 2026
+
+=== EXP 1-2: all strategies, 10-year lookback, Jan 2002 - Oct 2026 ===
+                return/yr  vol/yr sharpe    CE/yr worst drop $1 grows to turnover leverage
+model               8.60%  14.71%   0.58    5.36%     -40.8%        6.43     0.20     1.69
+markowitz          -3.54%  75.48%  -0.05  -88.99%    -100.0%        0.00     2.32    14.47
+ledoit-wolf         1.66%  54.99%   0.03  -43.69%     -98.1%        0.02     1.49     9.68
+min-variance       10.02%  12.87%   0.78    7.54%     -33.0%        9.71     0.11     1.41
+model LO           11.02%  13.33%   0.83    8.36%     -40.7%       12.24     0.10     1.00
+markowitz LO       15.72%  20.75%   0.76    9.27%     -51.0%       28.42     0.17     1.00
+ledoit-wolf LO     16.53%  21.33%   0.77    9.70%     -51.8%       33.56     0.16     1.00
+min-variance LO    10.30%  12.27%   0.84    8.04%     -34.1%       10.60     0.07     1.00
+even split         13.73%  15.22%   0.90   10.26%     -44.6%       22.33     0.00     1.00
+
+=== EXP 3: 5-year lookback, Jan 1997 - Oct 2026 ===
+                return/yr  vol/yr sharpe   CE/yr worst drop $1 grows to turnover leverage
+model              10.97%  17.94%   0.61   6.14%     -52.4%       16.02     0.36     1.97
+model LO           13.16%  14.48%   0.91  10.02%     -39.7%       36.41     0.16     1.00
+ledoit-wolf LO     23.05%  27.73%   0.83  11.51%     -74.8%      294.34     0.25     1.00
+min-variance LO    11.16%  12.88%   0.87   8.67%     -35.0%       21.49     0.11     1.00
+even split         15.37%  15.98%   0.96  11.54%     -44.6%       65.39     0.00     1.00
+
+=== EXP 3: 20-year lookback, Jan 2012 - Oct 2026 ===
+                return/yr  vol/yr sharpe   CE/yr worst drop $1 grows to turnover leverage
+model              11.47%  13.81%   0.83   8.61%     -24.3%        4.73     0.14     1.36
+model LO           12.54%  13.44%   0.93   9.83%     -23.7%        5.57     0.08     1.00
+ledoit-wolf LO     16.65%  19.17%   0.87  11.14%     -26.9%        8.89     0.12     1.00
+min-variance LO    12.06%  11.94%   1.01   9.92%     -16.8%        5.34     0.06     1.00
+even split         16.16%  14.22%   1.14  13.12%     -23.0%        9.33     0.00     1.00
+
+=== EXP 4: 2002-2007 (pre-crisis) ===
+                return/yr  vol/yr sharpe   CE/yr worst drop $1 grows to
+model               8.81%  12.20%   0.72   6.58%     -28.3%        1.62
+model LO           10.05%  11.96%   0.84   7.90%     -28.3%        1.75
+ledoit-wolf LO     13.47%  20.06%   0.67   7.44%     -44.9%        1.98
+min-variance LO    11.39%  11.34%   1.00   9.46%     -26.2%        1.90
+even split         12.88%  13.30%   0.97  10.23%     -29.8%        2.05
+
+=== EXP 4: 2008-2009 (financial crisis) ===
+                return/yr  vol/yr sharpe    CE/yr worst drop $1 grows to
+model             -12.48%  19.04%  -0.66  -17.92%     -38.9%        0.75
+model LO           -7.91%  19.57%  -0.40  -13.66%     -39.6%        0.82
+ledoit-wolf LO    -10.79%  30.82%  -0.35  -25.04%     -48.2%        0.73
+min-variance LO    -4.74%  17.24%  -0.28   -9.20%     -32.4%        0.88
+even split          0.26%  23.75%   0.01   -8.20%     -41.5%        0.95
+
+=== EXP 4: 2010-2019 (long bull market) ===
+                return/yr  vol/yr sharpe   CE/yr worst drop $1 grows to
+model              12.31%  11.59%   1.06  10.30%      -8.8%        3.19
+model LO           13.83%  10.79%   1.28  12.09%      -8.9%        3.74
+ledoit-wolf LO     20.15%  19.28%   1.05  14.58%     -35.7%        6.15
+min-variance LO    11.41%   9.87%   1.16   9.95%     -11.1%        2.97
+even split         15.18%  12.52%   1.21  12.83%     -13.6%        4.19
+
+=== EXP 4: 2020-2026 (COVID and after) ===
+                return/yr  vol/yr sharpe   CE/yr worst drop $1 grows to
+model               9.17%  18.46%   0.50   4.06%     -39.5%        1.66
+model LO           13.31%  15.07%   0.88   9.90%     -24.7%        2.29
+ledoit-wolf LO     21.89%  21.34%   1.03  15.06%     -28.9%        3.79
+min-variance LO    12.12%  14.10%   0.86   9.14%     -16.1%        2.13
+even split         16.30%  16.94%   0.96  11.99%     -22.1%        2.75
