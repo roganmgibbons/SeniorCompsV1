@@ -932,9 +932,7 @@ Helvetica/Arial), no titles inside charts (poster box headings are the titles), 
 for poster scale. Regenerate all on the Mac: python -m experiments.poster_figures; python -m real.growth_chart
 Thu Nov 19: poster layout v2: center column = wide flow chart (figures/poster_flow_wide.pdf, new in
 poster_figures.py) on top, simulation chart + real-stock chart side by side below; Methods box = one line per
-flow-chart step. Considering moving off Keynote (options: Claude Design canvas, PowerPoint, Canva, Figma).
-Sun Nov 22: poster moved out of Keynote into a Claude Design canvas (48 x 36 in = 4608 x 3456 px):
-https://claude.ai/artifact/EdcP9ei8yKU7tgVGZrme3D . Charts embedded as SVG re-rendered from the final model
+flow-chart step. Considering moving off Keynote. Charts embedded as SVG re-rendered from the final model
 (numbers re-checked: even $22.33, model LO $12.22, model $10.22, Ledoit-Wolf $0.02, Markowitz bust Apr 2009).
 Layout: Intro + Methods (5 numbered steps) | How it works (wide flow) + Results (simulation, real stocks) |
 Takeaways, Key terms, Literature, Acknowledgments (placeholder). Export: Share > Export > PDF.
